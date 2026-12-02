@@ -1,5 +1,6 @@
 services:
   app:
+    build: .
     environment:
       ADMIN_EMAIL: (set in compose.override.yaml)
       OPENID_CLIENT_ID: (set in compose.override.yaml)
@@ -7,7 +8,7 @@ services:
       PORT: 8080
       SECRET_KEY: (set in compose.override.yaml)
       SERVER_NAME: localhost:8080
-    image: ghcr.io/williamjacksn/yavin
+    image: ghcr.io/williamjacksn/yavin:latest
     init: true
     ports:
       - "8080:8080"
