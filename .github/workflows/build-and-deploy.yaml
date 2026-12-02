@@ -21,6 +21,9 @@ jobs:
       packages: write
     runs-on: ubuntu-latest
     steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
       - name: Build the container image
         run: sh ci/build-image.sh
 
