@@ -36,6 +36,7 @@ jobs:
           username: '${{ github.actor }}'
 
       - name: Push latest image to registry
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         run: sh ci/push-image.sh
 
   deploy:
