@@ -28,12 +28,11 @@ jobs:
         run: sh ci/build-image.sh
 
       - name: Log in to GitHub container registry
-        uses: docker/login-action@v4
         if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
-        with:
-          password: '${{ github.token }}'
-          registry: ghcr.io
-          username: '${{ github.actor }}'
+        run: sh ci/docker-login.sh
+        env:
+          GITHUB_ACTOR: '${{ github.actor }}'
+          GITHUB_TOKEN: '${{ github.token }}'
 
       - name: Push latest image to registry
         if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
