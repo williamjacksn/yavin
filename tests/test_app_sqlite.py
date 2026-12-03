@@ -2,11 +2,15 @@ import datetime as dt
 import decimal
 import json
 import os
+import sqlite3
 import tempfile
 import unittest
 import uuid
 from unittest.mock import patch
 
+import biblionix
+
+from yavin import tasks
 from yavin.db import app as db_app
 from yavin.db.app import BillboardRow, UserPermissions, YavinSqliteDatabase
 
@@ -18,12 +22,12 @@ class SqliteDatabaseTests(unittest.TestCase):
     def setUp(self) -> None:
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
-        path = os.path.join(directory.name, "yavin.db")
-        db_app.connection_init(path)
-        con = db_app.connection_get(path)
+        self.path = os.path.join(directory.name, "yavin.db")
+        db_app.connection_init(self.path)
+        con = db_app.connection_get(self.path)
         db_app.migrate(con)
         con.close()
-        self.db = YavinSqliteDatabase(path)
+        self.db = YavinSqliteDatabase(self.path)
         self.addCleanup(self.db.close)
         today = patch("yavin.util.today", return_value=D(2026, 10, 31))
         today.start()
@@ -199,6 +203,63 @@ class SqliteDatabaseTests(unittest.TestCase):
         self.assertIs(self.db.library_books_list()[0]["renewable"], True)
         self.db.library_books_truncate()
         self.assertEqual(self.db.library_books_count()["books_count"], 0)
+
+    def test_library_sync_allows_another_writer_during_fetch(self) -> None:
+        self.db.library_credentials_insert(
+            {
+                "library": "test",
+                "username": "reader",
+                "password": "",
+                "display_name": "Test library",
+                "library_type": "biblionix",
+            }
+        )
+        (credential,) = self.db.library_credentials_list()
+        self.db.library_books_insert(
+            {
+                "credential_id": credential["id"],
+                "title": "Previous loan",
+                "due": D(2026, 10, 30),
+                "item_id": "1",
+                "medium": "book",
+                "renewable": True,
+            }
+        )
+
+        def during_fetch(username: str, password: str) -> None:
+            self.assertEqual(
+                [b["title"] for b in self.db.library_books_list()], ["Previous loan"]
+            )
+            self.db.settings_update("sync_test", "written during fetch")
+
+        with (
+            patch.dict(os.environ, DATABASE=self.path),
+            patch.object(biblionix, "BiblionixClient") as client,
+        ):
+            client.return_value.authenticate.side_effect = during_fetch
+            client.return_value.loans = [
+                biblionix.LibraryLoan("2", "New loan", "", "book", D(2026, 11, 1), True)
+            ]
+            tasks.library_sync()
+
+        self.assertEqual(self.db.settings_list()["sync_test"], "written during fetch")
+        self.assertEqual(
+            [b["title"] for b in self.db.library_books_list()], ["New loan"]
+        )
+
+    def test_library_books_replace_rolls_back_a_partial_refresh(self) -> None:
+        book = {
+            "credential_id": uuid.uuid4(),
+            "title": "Previous loan",
+            "due": D(2026, 10, 30),
+            "item_id": "1",
+            "medium": "book",
+            "renewable": True,
+        }
+        self.db.library_books_insert(book)
+        with self.assertRaises(sqlite3.ProgrammingError):
+            self.db.library_books_replace([{**book, "title": "New loan"}, {}])
+        self.assertEqual(self.db.library_books_list_all(), [book])
 
     def test_settings_and_permissions_update_in_place(self) -> None:
         self.db.settings_update("smtp_server", "one")

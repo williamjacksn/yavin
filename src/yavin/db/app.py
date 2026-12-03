@@ -855,16 +855,23 @@ class YavinSqliteDatabase:
         """
         return self.q_one(sql, {"today": self.today()}) or {}
 
+    _library_books_insert_sql = """
+        insert into library_books (
+            credential_id, due, id, item_id, medium, renewable, title
+        ) values (
+            :credential_id, :due, :id, :item_id, :medium, :renewable, :title
+        )
+    """
+
     def library_books_insert(self, params: dict) -> None:
-        sql = """
-            insert into library_books (
-                credential_id, due, id, item_id, medium, renewable, title
-            ) values (
-                :credential_id, :due, :id, :item_id, :medium, :renewable, :title
-            )
-        """
         params.update({"id": uuid.uuid4()})
-        self.u(sql, params)
+        self.u(self._library_books_insert_sql, params)
+
+    def library_books_replace(self, books: list[dict]) -> None:
+        records = [{**book, "id": uuid.uuid4()} for book in books]
+        with self.con:
+            self.con.execute("delete from library_books")
+            self.con.executemany(self._library_books_insert_sql, records)
 
     def library_books_list(self) -> list[dict]:
         sql = """

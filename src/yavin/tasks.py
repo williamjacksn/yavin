@@ -3,6 +3,7 @@ import email.message
 import email.utils
 import logging
 import smtplib
+from contextlib import closing
 
 import apscheduler.schedulers.background
 import bibliocommons
@@ -73,61 +74,46 @@ def library_notify() -> None:
 def library_sync() -> None:
     log.info("Syncing library data")
     settings = yavin.settings.Settings()
-    db = yavin.db.YavinSqliteDatabase(settings.database)
-    db.library_books_truncate()
-    for lib_cred in db.library_credentials_list():
-        lib_type = lib_cred.get("library_type")
-        display_name = lib_cred.get("display_name")
+    with closing(yavin.db.YavinSqliteDatabase(settings.database)) as db:
+        credentials = db.library_credentials_list()
+
+    books = []
+    for lib_cred in credentials:
+        display_name = lib_cred["display_name"]
         log.info(f"Syncing library data for {display_name}")
         try:
-            if lib_type == "biblionix":
-                library_sync_biblionix(lib_cred, db)
-            elif lib_type == "bibliocommons":
-                library_sync_bibliocommons(lib_cred, db)
-            else:
-                log.warning(f"Library type {lib_type} is not implemented yet")
+            books.extend(_fetch_library_books(lib_cred))
         except httpx.ReadTimeout:
             log.error(f"Library sync timed out for {display_name}")
 
+    with closing(yavin.db.YavinSqliteDatabase(settings.database)) as db:
+        db.library_books_replace(books)
 
-def library_sync_bibliocommons(
-    lib_data: yavin.db.app.LibraryCredential, db: yavin.db.YavinSqliteDatabase
-) -> None:
-    lib_url = lib_data.get("library")
-    bc = bibliocommons.BiblioCommonsClient(lib_url)
-    bc.authenticate(lib_data.get("username"), lib_data.get("password"))
-    for item in bc.loans:
-        if item.subtitle:
-            title = f"{item.title} / {item.subtitle}"
-        else:
-            title = item.title
-        params = {
-            "credential_id": lib_data.get("id"),
+
+def _fetch_library_books(credential: yavin.db.app.LibraryCredential) -> list[dict]:
+    lib_type = credential["library_type"]
+    if lib_type == "biblionix":
+        client = biblionix.BiblionixClient(credential["library"])
+    elif lib_type == "bibliocommons":
+        client = bibliocommons.BiblioCommonsClient(credential["library"])
+    else:
+        log.warning(f"Library type {lib_type} is not implemented yet")
+        return []
+
+    client.authenticate(credential["username"], credential["password"])
+    return [
+        {
+            "credential_id": credential["id"],
             "due": item.due,
             "item_id": item.item_id,
             "medium": item.medium,
             "renewable": item.renewable,
-            "title": title,
+            "title": f"{item.title} / {item.subtitle}"
+            if lib_type == "bibliocommons" and item.subtitle
+            else item.title,
         }
-        db.library_books_insert(params)
-
-
-def library_sync_biblionix(
-    lib_data: yavin.db.app.LibraryCredential, db: yavin.db.YavinSqliteDatabase
-) -> None:
-    lib_url = lib_data.get("library")
-    bc = biblionix.BiblionixClient(lib_url)
-    bc.authenticate(lib_data.get("username"), lib_data.get("password"))
-    for item in bc.loans:
-        params = {
-            "credential_id": lib_data.get("id"),
-            "due": item.due,
-            "item_id": item.item_id,
-            "medium": item.medium,
-            "renewable": item.renewable,
-            "title": item.title,
-        }
-        db.library_books_insert(params)
+        for item in client.loans
+    ]
 
 
 def tello_store(balances: list[dict]) -> None:
