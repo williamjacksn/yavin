@@ -3,6 +3,7 @@ import datetime as dt
 import decimal
 import json
 import logging
+import secrets
 import sqlite3
 import typing
 import uuid
@@ -337,6 +338,22 @@ def migrate(con: sqlite3.Connection) -> None:
             )
         """)
         schema_versions_insert(con, 1)
+
+    if current_version < 2:
+        log.info("Migrating database to schema version 2")
+        con.execute("""
+            create table notes (
+                id text primary key not null,
+                owner text not null,
+                title text not null,
+                content text not null,
+                is_public integer not null default 0 check (is_public in (0, 1)),
+                created_at timestamp not null,
+                modified_at timestamp not null
+            )
+        """)
+        con.execute("create index notes_owner on notes (owner)")
+        schema_versions_insert(con, 2)
 
 
 def init(path: str) -> None:
@@ -996,6 +1013,77 @@ class YavinSqliteDatabase:
         if params.get("pick_url") == "":
             params.update({"pick_url": None})
         self.u(sql, params)
+
+    # notes
+
+    def notes_list(self, owner: str | None, sort: str, descending: bool) -> list[dict]:
+        # A missing owner selects the public directory.
+        scope = "is_public = 1" if owner is None else "owner = :owner"
+        column = {
+            "title": "title collate nocase",
+            "created": "created_at",
+            "modified": "modified_at",
+        }[sort]
+        direction = "desc" if descending else "asc"
+        sql = f"""
+            select id, title, created_at, modified_at, is_public
+            from notes where {scope}
+            order by {column} {direction}, id
+        """  # noqa: S608
+        return self.q(sql, {"owner": owner})
+
+    def notes_get(self, note_id: str, viewer: str | None) -> dict | None:
+        sql = """
+            select id, owner, title, content, created_at, modified_at, is_public
+            from notes where id = :id and (owner = :viewer or is_public = 1)
+        """
+        return self.q_one(sql, {"id": note_id, "viewer": viewer})
+
+    def notes_create(
+        self, owner: str, title: str, content: str, is_public: bool
+    ) -> str:
+        note_id = secrets.token_urlsafe()
+        sql = """
+            insert into notes (
+                id, owner, title, content, is_public, created_at, modified_at
+            ) values (:id, :owner, :title, :content, :is_public, :now, :now)
+        """
+        self.u(
+            sql,
+            {
+                "id": note_id,
+                "owner": owner,
+                "title": title,
+                "content": content,
+                "is_public": int(is_public),
+                "now": dt.datetime.now(dt.UTC),
+            },
+        )
+        return note_id
+
+    def notes_update(
+        self, note_id: str, owner: str, title: str, content: str, is_public: bool
+    ) -> None:
+        sql = """
+            update notes set title = :title, content = :content,
+                is_public = :is_public, modified_at = :now
+            where id = :id and owner = :owner
+        """
+        self.u(
+            sql,
+            {
+                "id": note_id,
+                "owner": owner,
+                "title": title,
+                "content": content,
+                "is_public": int(is_public),
+                "now": dt.datetime.now(dt.UTC),
+            },
+        )
+
+    def notes_delete(self, note_id: str, owner: str) -> bool:
+        sql = "delete from notes where id = :id and owner = :owner"
+        return self.u(sql, {"id": note_id, "owner": owner}) == 1
 
     # phone usage
 

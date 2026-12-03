@@ -23,6 +23,7 @@ import yavin.db
 import yavin.db.app
 import yavin.dreamlight
 import yavin.jar
+import yavin.notes
 import yavin.settings
 import yavin.tasks
 import yavin.theatre
@@ -143,6 +144,7 @@ def index() -> str:
             "visible": "movie-night" in flask.g.permissions
             or "admin" in flask.g.permissions,
         },
+        {"url": flask.url_for("dashboard_card_notes"), "visible": True},
         {
             "url": flask.url_for("dashboard_card_theatre"),
             "visible": "theatre" in flask.g.permissions
@@ -565,6 +567,13 @@ def dashboard_card_movie_night() -> str:
     return yavin.components.dashboard_card_movie_night(next_pick_person)
 
 
+@app.get("/dashboard-card/notes")
+def dashboard_card_notes() -> str:
+    return yavin.components.dashboard_card(
+        "Notes", flask.url_for("notes"), "Your notes"
+    )
+
+
 @app.get("/dashboard-card/phone")
 def dashboard_card_phone() -> str:
     return yavin.components.dashboard_card_phone()
@@ -904,6 +913,67 @@ def movie_night_modal_pick() -> str:
         log.debug(pick)
         return yavin.components.movie_night_modal_pick(people, pick)
     return yavin.components.movie_night_modal_pick(people)
+
+
+@app.get("/notes")
+def notes() -> str | werkzeug.Response:
+    if not flask.g.email:
+        return flask.redirect(flask.url_for("sign_in"))
+    return yavin.notes.list_page(public=False)
+
+
+@app.get("/notes/public")
+def notes_public() -> str:
+    return yavin.notes.list_page(public=True)
+
+
+@app.get("/notes/<note_id>")
+def notes_detail(note_id: str) -> str:
+    note = flask.g.db.notes_get(note_id, flask.g.email)
+    if note is None:
+        flask.abort(404)
+    return yavin.notes.detail_page(note)
+
+
+@app.route("/notes/new", methods=["GET", "POST"], endpoint="notes_create")
+@app.route("/notes/<note_id>/edit", methods=["GET", "POST"])
+def notes_edit(note_id: str | None = None) -> str | tuple[str, int] | werkzeug.Response:
+    if not flask.g.email:
+        return flask.redirect(flask.url_for("sign_in"))
+    title, content, is_public = "", "", False
+    if note_id is not None:
+        note = flask.g.db.notes_get(note_id, flask.g.email)
+        if note is None or note["owner"] != flask.g.email:
+            flask.abort(404)
+        title, content, is_public = (
+            note["title"],
+            note["content"],
+            bool(note["is_public"]),
+        )
+
+    if flask.request.method == "POST":
+        title = flask.request.form.get("title", "").strip()
+        content = flask.request.form.get("content", "")
+        is_public = "is_public" in flask.request.form
+        if not title:
+            return yavin.notes.edit_form(
+                note_id, title, content, is_public, "A title is required."
+            ), 400
+        if note_id is None:
+            note_id = flask.g.db.notes_create(flask.g.email, title, content, is_public)
+        else:
+            flask.g.db.notes_update(note_id, flask.g.email, title, content, is_public)
+        return flask.redirect(flask.url_for("notes_detail", note_id=note_id))
+    return yavin.notes.edit_form(note_id, title, content, is_public)
+
+
+@app.post("/notes/<note_id>/delete")
+def notes_delete(note_id: str) -> werkzeug.Response:
+    if not flask.g.email:
+        return flask.redirect(flask.url_for("sign_in"))
+    if not flask.g.db.notes_delete(note_id, flask.g.email):
+        flask.abort(404)
+    return flask.redirect(flask.url_for("notes"))
 
 
 @app.get("/phone")

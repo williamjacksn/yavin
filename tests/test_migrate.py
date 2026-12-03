@@ -26,7 +26,7 @@ class StartupTests(unittest.TestCase):
         db_app.init(self.path)
         con = db_app.connection_get(self.path)
         self.addCleanup(con.close)
-        self.assertEqual(db_app.get_schema_version(con), 1)
+        self.assertEqual(db_app.get_schema_version(con), 2)
         self.assertEqual(self.open().settings_list(), {})
 
     def test_later_starts_keep_the_data(self) -> None:
