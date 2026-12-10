@@ -105,25 +105,37 @@ def detail_page(note: dict) -> str:
         flask.url_for("notes" if owned else "notes_public"),
         "Your notes" if owned else "Public notes",
     )
+    metadata = (
+        ("Owner", note["owner"]),
+        ("Created", _timestamp(note["created_at"])),
+        ("Modified", _timestamp(note["modified_at"])),
+        ("Visibility", "Public" if note["is_public"] else "Private"),
+    )
     content = h.main[
-        h.h1(".mt-3.text-break")[note["title"]],
-        h.dl[
-            h.dt["Owner"],
-            h.dd[note["owner"]],
-            h.dt["Created"],
-            h.dd[_timestamp(note["created_at"])],
-            h.dt["Modified"],
-            h.dd[_timestamp(note["modified_at"])],
-            h.dt["Visibility"],
-            h.dd["Public" if note["is_public"] else "Private"],
+        h.header(".mt-3.mb-3")[
+            h.div(".d-flex.align-items-baseline.justify-content-between.gap-3")[
+                h.h1(".text-break")[note["title"]],
+                h.a(
+                    ".btn.btn-sm.btn-outline-secondary.flex-shrink-0",
+                    href=flask.url_for("notes_edit", note_id=note["id"]),
+                )["Edit note"]
+                if owned
+                else None,
+            ],
+            h.dl(
+                ".d-flex.flex-wrap.column-gap-3.row-gap-1.mb-0.small.text-body-secondary"
+            )[
+                (
+                    h.div(".text-break")[
+                        h.dt(".d-inline.fw-normal")[label],
+                        " ",
+                        h.dd(".d-inline")[value],
+                    ]
+                    for label, value in metadata
+                )
+            ],
         ],
-        h.a(
-            ".btn.btn-primary.mb-3",
-            href=flask.url_for("notes_edit", note_id=note["id"]),
-        )["Edit note"]
-        if owned
-        else None,
-        h.article(".border-top.pt-3.text-break")[
+        h.article(".text-break")[
             Markup(markdown.render(note["content"]))  # noqa: S704
         ],
     ]
