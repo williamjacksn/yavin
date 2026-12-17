@@ -158,9 +158,9 @@ def result(k: Korok, distance: float, *, show_found: bool) -> h.Element:
         "korok_update",
         korok_id=k.id,
         action=action,
-        x=flask.request.args["x"],
-        y=flask.request.args["y"],
-        z=flask.request.args["z"],
+        x=flask.request.args.get("x"),
+        y=flask.request.args.get("y"),
+        z=flask.request.args.get("z"),
     )
     return h.li(".list-group-item.px-0.py-3", id=k.id)[
         h.div(".row.align-items-center.g-2")[
@@ -261,11 +261,17 @@ def page() -> str | tuple[str, int]:
     error = searching and not all(
         re.fullmatch(r"[+-]?[0-9]{1,4}", value) for value in values.values()
     )
+    saved = flask.g.db.korok_position(flask.g.email)
+    origin = None
+    if not searching and saved is not None:
+        origin = saved
+        values = dict(zip("xyz", map(coordinate, saved), strict=True))
+    elif searching and not error:
+        origin = int(values["x"]), int(values["y"]), int(values["z"])
+        if origin != saved:
+            flask.g.db.korok_save_position(flask.g.email, origin)
     found = flask.g.db.koroks_found(flask.g.email)
     count = seed_count(found)
-    origin = None
-    if searching and not error:
-        origin = int(values["x"]), int(values["y"]), int(values["z"])
     content = h.main(".row.justify-content-center.pt-4")[
         h.div(".col-12.col-lg-10.col-xl-8")[
             h.div(".small.text-success.fw-semibold")["Tears of the Kingdom"],
@@ -301,7 +307,9 @@ def page() -> str | tuple[str, int]:
 def update(korok_id: str, action: str) -> Response:
     if korok_id not in KOROKS or action not in ("found", "undo"):
         flask.abort(404)
-    flask.g.db.korok_set_found(flask.g.email, korok_id, found=action == "found")
     if action == "found":
-        return flask.redirect(marker_url(KOROKS[korok_id]))
+        korok = KOROKS[korok_id]
+        flask.g.db.korok_save_position(flask.g.email, korok.marker, found_id=korok_id)
+        return flask.redirect(marker_url(korok))
+    flask.g.db.korok_undo(flask.g.email, korok_id)
     return flask.redirect(page_url(show_found=True))

@@ -61,6 +61,40 @@ class KorokTests(unittest.TestCase):
         self.assertEqual(form.xpath("//input[@required]/@name"), ["x", "y", "z"])
         self.assertFalse(form.xpath("//ol/li"))
 
+    def test_resume_last_valid_search_per_player_across_sessions(self) -> None:
+        self.page("/koroks?x=0&y=0&z=0")
+        sky = self.page(SKY)
+        for query in ("x=123", "x=0&y=bad&z=0"):
+            self.assertEqual(self.client.get("/koroks?" + query).status_code, 400)
+
+        self.sign_in(OTHER)
+        self.assertFalse(self.page("/koroks").xpath("//ol/li"))
+        self.page("/koroks?x=0019&y=-1263&z=0000")
+
+        self.client = app.test_client()
+        self.sign_in(PLAYER)
+        resumed = self.page("/koroks")
+        self.assertEqual(resumed.xpath("//input/@value"), ["0019", "-1263", "1419"])
+        self.assertEqual(resumed.xpath("//ol/li/@id"), sky.xpath("//ol/li/@id"))
+        self.sign_in(OTHER)
+        self.assertEqual(self.page("/koroks").xpath("//ol/li[1]/@id"), ["HF43"])
+
+    def test_resume_after_find_uses_goal_and_excludes_found(self) -> None:
+        self.page("/koroks?x=3350&y=3668&z=0222")
+        form = self.page("/koroks").get_element_by_id("EC03").xpath(".//form")[0]
+        # The position is saved even if the player leaves before the redirect.
+        self.assertEqual(self.client.post(form.get("action")).status_code, 302)
+        resumed = self.page("/koroks")
+        self.assertEqual(resumed.xpath("//input/@value"), ["2968", "3648", "0225"])
+        self.assertEqual(resumed.xpath("//ol/li[1]/@id"), ["EC01"])
+        self.assertNotIn("EC03", resumed.xpath("//ol/li/@id"))
+        found = self.page(resumed.xpath("//nav/a[contains(.,'Found')]/@href")[0])
+        self.assertEqual(found.xpath("//ol/li/@id"), ["EC03"])
+        self.client.post(found.xpath("//ol/li//form/@action")[0], follow_redirects=True)
+        self.assertEqual(
+            self.page("/koroks").xpath("//input/@value"), ["2968", "3648", "0225"]
+        )
+
     def test_full_data_and_nearest_starts_in_three_dimensions(self) -> None:
         self.assertEqual(len(koroks.KOROKS), 900)
         self.assertEqual(koroks.TOTAL, 1000)

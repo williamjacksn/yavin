@@ -366,6 +366,18 @@ def migrate(con: sqlite3.Connection) -> None:
         """)
         schema_versions_insert(con, 3)
 
+    if current_version < 4:
+        log.info("Migrating database to schema version 4")
+        con.execute("""
+            create table korok_positions (
+                user_email text primary key not null,
+                x integer not null,
+                y integer not null,
+                z integer not null
+            )
+        """)
+        schema_versions_insert(con, 4)
+
 
 def init(path: str) -> None:
     """Get the database ready at startup by bringing its schema up to date."""
@@ -840,17 +852,44 @@ class YavinSqliteDatabase:
         )
         return {row["korok_id"] for row in rows}
 
-    def korok_set_found(self, user_email: str, korok_id: str, *, found: bool) -> None:
-        if found:
-            sql = """
-                insert into koroks_found (user_email, korok_id) values (:email, :id)
-                on conflict (user_email, korok_id) do nothing
-            """
-        else:
-            sql = """
-                delete from koroks_found where user_email = :email and korok_id = :id
-            """
-        self.u(sql, {"email": user_email, "id": korok_id})
+    def korok_position(self, user_email: str) -> tuple[int, int, int] | None:
+        row = self.q_one(
+            "select x, y, z from korok_positions where user_email = :email",
+            {"email": user_email},
+        )
+        return (row["x"], row["y"], row["z"]) if row else None
+
+    def korok_save_position(
+        self,
+        user_email: str,
+        position: tuple[int, int, int],
+        *,
+        found_id: str | None = None,
+    ) -> None:
+        """Save a search position or record a find and its position together."""
+        with self.con:
+            self.con.execute(
+                """
+                insert into korok_positions (user_email, x, y, z) values (?, ?, ?, ?)
+                on conflict (user_email) do update set
+                    x = excluded.x, y = excluded.y, z = excluded.z
+                """,
+                (user_email, *position),
+            )
+            if found_id is not None:
+                self.con.execute(
+                    """
+                    insert into koroks_found (user_email, korok_id) values (?, ?)
+                    on conflict (user_email, korok_id) do nothing
+                    """,
+                    (user_email, found_id),
+                )
+
+    def korok_undo(self, user_email: str, korok_id: str) -> None:
+        self.u(
+            "delete from koroks_found where user_email = :email and korok_id = :id",
+            {"email": user_email, "id": korok_id},
+        )
 
     # library
 
