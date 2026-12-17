@@ -1,0 +1,130 @@
+import math
+import os
+import tempfile
+import unittest
+import uuid
+from unittest.mock import patch
+
+import lxml.html
+from flask.sessions import SecureCookieSessionInterface
+
+from yavin import koroks
+from yavin.db import app as db_app
+
+with (
+    tempfile.TemporaryDirectory() as directory,
+    patch.dict(os.environ, {"DATABASE": os.path.join(directory, "test.db")}),
+):
+    from yavin.app import app, settings
+
+PLAYER = "player@example.com"
+OTHER = "other@example.com"
+SKY = "/koroks?x=0019&y=-1263&z=1419"
+
+
+class KorokTests(unittest.TestCase):
+    def setUp(self) -> None:
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        path = os.path.join(directory, "yavin.db")
+        db_app.init(path)
+        self.enterContext(patch.object(settings, "database", path))
+        self.enterContext(
+            patch.dict(app.config, TESTING=True, SECRET_KEY=uuid.uuid4().hex)
+        )
+        self.db = db_app.YavinSqliteDatabase(path)
+        self.addCleanup(self.db.close)
+        self.db.user_permissions_set(PLAYER, ["koroks"])
+        self.db.user_permissions_set(OTHER, ["admin"])
+        self.client = app.test_client()
+        self.sign_in(PLAYER)
+
+    def sign_in(self, email: str) -> None:
+        serializer = SecureCookieSessionInterface().get_signing_serializer(app)
+        if serializer is None:
+            self.fail("The test app requires a session signing key")
+        self.client.set_cookie(
+            app.config["SESSION_COOKIE_NAME"], serializer.dumps({"email": email})
+        )
+
+    def page(self, url: str) -> lxml.html.HtmlElement:
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 200)
+        return lxml.html.fromstring(response.data)
+
+    def test_dashboard_and_initial_page(self) -> None:
+        self.assertIn("/dashboard-card/koroks", self.page("/").xpath("//@hx-get"))
+        card = self.page("/dashboard-card/koroks")
+        self.assertEqual(card.xpath("//a/@href"), ["/koroks"])
+        self.assertIn("0 of 1,000 seeds found", card.text_content())
+        form = self.page("/koroks")
+        self.assertEqual(form.xpath("//input[@required]/@name"), ["x", "y", "z"])
+        self.assertFalse(form.xpath("//ol/li"))
+
+    def test_full_data_and_nearest_starts_in_three_dimensions(self) -> None:
+        self.assertEqual(len(koroks.KOROKS), 900)
+        self.assertEqual(koroks.TOTAL, 1000)
+        page = self.page(SKY)
+        ids = page.xpath("//ol/li/@id")
+        self.assertEqual(len(ids), 10)
+        self.assertEqual(ids[0], "GSI04")
+        first = page.get_element_by_id("GSI04")
+        self.assertIn("0 m", first.text_content())
+        self.assertIn("0019, -1263, 1419", first.text_content())
+        self.assertIn("-0091, -1241, 1407", first.text_content())
+        self.assertIn("2 seeds", first.text_content())
+        self.assertIn("Sky", first.xpath(".//a/@href")[0])
+        distances = [math.dist((19, -1263, 1419), koroks.KOROKS[i].start) for i in ids]
+        self.assertEqual(distances, sorted(distances))
+        surface = self.page("/koroks?x=0019&y=-1263&z=0000")
+        self.assertEqual(surface.xpath("//ol/li[1]/@id"), ["HF43"])
+        self.assertNotIn("GSI04", surface.xpath("//ol/li/@id"))
+
+    def test_mark_persists_per_player_without_double_count_and_undo(self) -> None:
+        url = self.page(SKY).get_element_by_id("GSI04").xpath(".//form/@action")[0]
+        for _ in range(2):
+            response = self.client.post(url, data={"email": OTHER})
+            self.assertEqual(response.location, SKY)
+        page = self.page(SKY)
+        self.assertEqual(len(page.xpath("//ol/li")), 10)
+        self.assertNotIn("GSI04", page.xpath("//ol/li/@id"))
+        self.assertIn("2 of 1,000 seeds found", page.text_content())
+        self.assertIn("2 of 1,000", self.page("/dashboard-card/koroks").text_content())
+        self.sign_in(OTHER)
+        self.assertEqual(self.page(SKY).xpath("//ol/li[1]/@id"), ["GSI04"])
+        self.sign_in(PLAYER)
+        found = self.page(page.xpath("//nav/a[contains(.,'Found')]/@href")[0])
+        self.assertEqual(found.xpath("//ol/li/@id"), ["GSI04"])
+        undo = found.xpath("//ol/li//form/@action")[0]
+        response = self.client.post(undo, follow_redirects=True)
+        self.assertIn("No finds yet", response.get_data(as_text=True))
+        self.assertEqual(self.page(SKY).xpath("//ol/li[1]/@id"), ["GSI04"])
+
+    def test_invalid_coordinates_and_updates(self) -> None:
+        for query in ("x=0", "x=&y=1&z=2", "x=-1&y=NaN&z=2", "x=0&y=0&z=10000"):
+            response = self.client.get("/koroks?" + query)
+            self.assertEqual(response.status_code, 400)
+            self.assertIn("whole numbers", response.get_data(as_text=True))
+        for url in ("/koroks/unknown/found", "/koroks/GSI04/other"):
+            self.assertEqual(self.client.post(url).status_code, 404)
+        self.assertEqual(self.client.get("/koroks/GSI04/found").status_code, 405)
+        self.assertEqual(self.db.koroks_found(PLAYER), set())
+
+    def test_permissions_protect_reads_and_writes(self) -> None:
+        self.sign_in("excluded@example.com")
+        self.assertNotIn("/dashboard-card/koroks", self.page("/").xpath("//@hx-get"))
+        self.assertFalse(self.page(SKY).xpath("//ol/li"))
+        self.assertNotIn(
+            "seeds found", self.page("/dashboard-card/koroks").text_content()
+        )
+        self.client.post("/koroks/GSI04/found")
+        self.assertEqual(self.db.koroks_found("excluded@example.com"), set())
+
+    def test_all_found(self) -> None:
+        self.db.b(
+            "insert into koroks_found values (:email, :id)",
+            [{"email": PLAYER, "id": k} for k in koroks.KOROKS],
+        )
+        page = self.page(SKY)
+        self.assertIn("You found every Korok seed!", page.text_content())
+        self.assertIn("1,000 of 1,000", page.text_content())
+        self.assertFalse(page.xpath("//ol/li"))

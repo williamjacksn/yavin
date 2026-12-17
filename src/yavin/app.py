@@ -23,6 +23,7 @@ import yavin.db
 import yavin.db.app
 import yavin.dreamlight
 import yavin.jar
+import yavin.koroks
 import yavin.notes
 import yavin.settings
 import yavin.tasks
@@ -128,6 +129,11 @@ def index() -> str:
         {
             "url": flask.url_for("dashboard_card_jar"),
             "visible": "jar" in flask.g.permissions or "admin" in flask.g.permissions,
+        },
+        {
+            "url": flask.url_for("dashboard_card_koroks"),
+            "visible": "koroks" in flask.g.permissions
+            or "admin" in flask.g.permissions,
         },
         {
             "url": flask.url_for("dashboard_card_library"),
@@ -542,6 +548,12 @@ def dashboard_card_jar() -> str:
     return yavin.components.dashboard_card_jar(days_since_last)
 
 
+@app.get("/dashboard-card/koroks")
+@permission_required("koroks")
+def dashboard_card_koroks() -> str:
+    return yavin.koroks.dashboard_card()
+
+
 @app.get("/dashboard-card/library")
 def dashboard_card_library() -> str:
     db: yavin.db.YavinSqliteDatabase = flask.g.db
@@ -715,6 +727,18 @@ def jar_add() -> werkzeug.Response:
     log.info(f"Adding new jar entry for {entry_date}")
     db.jar_entries_insert(entry_date)
     return flask.redirect(flask.url_for("jar"))
+
+
+@app.get("/koroks")
+@permission_required("koroks")
+def koroks() -> str | tuple[str, int]:
+    return yavin.koroks.page()
+
+
+@app.post("/koroks/<korok_id>/<action>")
+@permission_required("koroks")
+def korok_update(korok_id: str, action: str) -> werkzeug.Response:
+    return yavin.koroks.update(korok_id, action)
 
 
 @app.get("/library")

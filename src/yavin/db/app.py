@@ -355,6 +355,17 @@ def migrate(con: sqlite3.Connection) -> None:
         con.execute("create index notes_owner on notes (owner)")
         schema_versions_insert(con, 2)
 
+    if current_version < 3:
+        log.info("Migrating database to schema version 3")
+        con.execute("""
+            create table koroks_found (
+                user_email text not null,
+                korok_id text not null,
+                primary key (user_email, korok_id)
+            )
+        """)
+        schema_versions_insert(con, 3)
+
 
 def init(path: str) -> None:
     """Get the database ready at startup by bringing its schema up to date."""
@@ -819,6 +830,27 @@ class YavinSqliteDatabase:
 
     def jar_entries_list_all(self) -> list[dict]:
         return self.q("select entry_date, id, paid from jar_entries")
+
+    # Korok seeds
+
+    def koroks_found(self, user_email: str) -> set[str]:
+        rows = self.q(
+            "select korok_id from koroks_found where user_email = :email",
+            {"email": user_email},
+        )
+        return {row["korok_id"] for row in rows}
+
+    def korok_set_found(self, user_email: str, korok_id: str, *, found: bool) -> None:
+        if found:
+            sql = """
+                insert into koroks_found (user_email, korok_id) values (:email, :id)
+                on conflict (user_email, korok_id) do nothing
+            """
+        else:
+            sql = """
+                delete from koroks_found where user_email = :email and korok_id = :id
+            """
+        self.u(sql, {"email": user_email, "id": korok_id})
 
     # library
 
