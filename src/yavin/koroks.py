@@ -81,8 +81,12 @@ def nearest(
     return distances[:LIMIT]
 
 
+def coordinate(value: int) -> str:
+    return f"{value:05d}" if value < 0 else f"{value:04d}"
+
+
 def coordinates(point: Point) -> str:
-    return ", ".join(("-" if v < 0 else "") + f"{abs(v):04}" for v in point)
+    return ", ".join(map(coordinate, point))
 
 
 def search_form(values: dict[str, str], error: bool) -> h.Element:
@@ -143,6 +147,11 @@ def page_url(*, show_found: bool) -> str:
     )
 
 
+def marker_url(k: Korok) -> str:
+    x, y, z = map(coordinate, k.marker)
+    return flask.url_for("koroks", x=x, y=y, z=z)
+
+
 def result(k: Korok, distance: float, *, show_found: bool) -> h.Element:
     action = "undo" if show_found else "found"
     url = flask.url_for(
@@ -189,6 +198,7 @@ def result(k: Korok, distance: float, *, show_found: bool) -> h.Element:
                 hx_post=url,
                 hx_target="#korok-results",
                 hx_select="#korok-results",
+                hx_replace_url=None if show_found else marker_url(k),
                 hx_swap="outerHTML",
             )[
                 h.button(
@@ -260,8 +270,8 @@ def page() -> str | tuple[str, int]:
         h.div(".col-12.col-lg-10.col-xl-8")[
             h.div(".small.text-success.fw-semibold")["Tears of the Kingdom"],
             h.h1(".mb-4")["Korok seeds"],
-            search_form(values, error),
             h.div("#korok-results")[
+                search_form(values, error),
                 h.div(".d-flex.align-items-center.gap-3.mb-4", role="status")[
                     h.strong[
                         h.i(".bi-leaf-fill.text-success.me-2"),
@@ -292,4 +302,6 @@ def update(korok_id: str, action: str) -> Response:
     if korok_id not in KOROKS or action not in ("found", "undo"):
         flask.abort(404)
     flask.g.db.korok_set_found(flask.g.email, korok_id, found=action == "found")
-    return flask.redirect(page_url(show_found=action == "undo"))
+    if action == "found":
+        return flask.redirect(marker_url(KOROKS[korok_id]))
+    return flask.redirect(page_url(show_found=True))

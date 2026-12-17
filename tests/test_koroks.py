@@ -20,6 +20,7 @@ with (
 PLAYER = "player@example.com"
 OTHER = "other@example.com"
 SKY = "/koroks?x=0019&y=-1263&z=1419"
+SKY_GOAL = "/koroks?x=-0091&y=-1241&z=1407"
 
 
 class KorokTests(unittest.TestCase):
@@ -79,12 +80,38 @@ class KorokTests(unittest.TestCase):
         self.assertEqual(surface.xpath("//ol/li[1]/@id"), ["HF43"])
         self.assertNotIn("GSI04", surface.xpath("//ol/li/@id"))
 
+    def test_mark_refreshes_coordinates_and_ranks_from_the_goal(self) -> None:
+        page = self.page("/koroks?x=3350&y=3668&z=0222")
+        self.assertEqual(page.xpath("//ol/li/@id")[:2], ["EC03", "UM02"])
+        form = page.get_element_by_id("EC03").xpath(".//form")[0]
+        response = self.client.post(
+            form.get("hx-post"), headers={"HX-Request": "true"}, follow_redirects=True
+        )
+        goal = "/koroks?x=2968&y=3648&z=0225"
+        self.assertEqual(response.history[0].location, goal)
+        self.assertEqual(form.get("hx-replace-url"), goal)
+        self.assertEqual(form.get("hx-target"), form.get("hx-select"))
+        document = lxml.html.fromstring(response.data)
+        (updated,) = document.cssselect(form.get("hx-select"))
+        self.assertEqual(updated.xpath(".//input/@value"), ["2968", "3648", "0225"])
+        ids = updated.xpath(".//ol/li/@id")
+        self.assertNotIn("EC03", ids)
+        self.assertEqual(ids[0], "EC01")
+        self.assertIn("116 m", updated.xpath(".//ol/li")[0].text_content())
+
+        # A single-location puzzle moves the next search to its marker too.
+        next_url = updated.xpath(".//ol/li[1]//form/@action")[0]
+        response = self.client.post(next_url, follow_redirects=True)
+        self.assertEqual(response.history[0].location, "/koroks?x=3078&y=3683&z=0215")
+        ids = lxml.html.fromstring(response.data).xpath("//ol/li/@id")
+        self.assertFalse({"EC01", "EC03"}.intersection(ids))
+
     def test_mark_persists_per_player_without_double_count_and_undo(self) -> None:
         url = self.page(SKY).get_element_by_id("GSI04").xpath(".//form/@action")[0]
         for _ in range(2):
             response = self.client.post(url, data={"email": OTHER})
-            self.assertEqual(response.location, SKY)
-        page = self.page(SKY)
+            self.assertEqual(response.location, SKY_GOAL)
+        page = self.page(SKY_GOAL)
         self.assertEqual(len(page.xpath("//ol/li")), 10)
         self.assertNotIn("GSI04", page.xpath("//ol/li/@id"))
         self.assertIn("2 of 1,000 seeds found", page.text_content())
@@ -96,6 +123,7 @@ class KorokTests(unittest.TestCase):
         self.assertEqual(found.xpath("//ol/li/@id"), ["GSI04"])
         undo = found.xpath("//ol/li//form/@action")[0]
         response = self.client.post(undo, follow_redirects=True)
+        self.assertEqual(response.history[0].location, SKY_GOAL + "&found=1")
         self.assertIn("No finds yet", response.get_data(as_text=True))
         self.assertEqual(self.page(SKY).xpath("//ol/li[1]/@id"), ["GSI04"])
 
