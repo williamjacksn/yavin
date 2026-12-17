@@ -113,9 +113,6 @@ def search_form(values: dict[str, str], error: bool) -> h.Element:
     )[
         h.fieldset[
             h.legend(".h5")["Your coordinates"],
-            h.p(".small.text-body-secondary.mb-3")[
-                "Enter the three numbers below the minimap, including minus signs."
-            ],
             h.div(".row.g-2")[
                 [
                     h.div(".col-4.col-md")[
@@ -254,11 +251,6 @@ def results(origin: Point, found: set[str]) -> h.Element:
                     )
                 ]
             ],
-            h.small(".text-body-secondary")[
-                f"Nearest {len(nearby)} by 3D distance to the start"
-            ]
-            if nearby
-            else None,
         ],
         h.ol(".list-group.list-group-flush.border-top")[
             [
