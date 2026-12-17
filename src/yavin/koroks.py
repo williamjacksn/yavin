@@ -8,13 +8,23 @@ from pathlib import Path
 
 import flask
 import htpy as h
+from markupsafe import Markup
 from werkzeug import Response
 
 from yavin import components
 
 type Point = tuple[int, int, int]
 LIMIT = 10
-COMPASS = ("↑ N", "↗ NE", "→ E", "↘ SE", "↓ S", "↙ SW", "← W", "↖ NW")
+COMPASS = (
+    Markup("&uarr; N"),
+    Markup("&nearr; NE"),
+    Markup("&rarr; E"),
+    Markup("&searr; SE"),
+    Markup("&darr; S"),
+    Markup("&swarr; SW"),
+    Markup("&larr; W"),
+    Markup("&nwarr; NW"),
+)
 
 
 @dataclass(frozen=True)
@@ -102,7 +112,7 @@ def directions(origin: Point, target: Point) -> str:
     bearing = round(math.degrees(math.atan2(east, north))) % 360
     heading = COMPASS[round(bearing / 45) % 8]
     elevation = f"{abs(height):,} m {vertical}" if height else "Same height"
-    return f"{heading} ({bearing}°) · {elevation}"
+    return heading + f" ({bearing}°) · {elevation}"
 
 
 def search_form(values: dict[str, str], error: bool) -> h.Element:

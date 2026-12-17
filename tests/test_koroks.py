@@ -1,3 +1,4 @@
+import html
 import math
 import os
 import tempfile
@@ -26,15 +27,15 @@ SKY_GOAL = "/koroks?x=-0091&y=-1241&z=1407"
 class DirectionTests(unittest.TestCase):
     def test_compass_bearings_clockwise_from_north(self) -> None:
         for x, y, heading in (
-            (0, 1, "↑ N (0°)"),
-            (1, 1, "↗ NE (45°)"),
-            (1, 0, "→ E (90°)"),
-            (1, -1, "↘ SE (135°)"),
-            (0, -1, "↓ S (180°)"),
-            (-1, -1, "↙ SW (225°)"),
-            (-1, 0, "← W (270°)"),
-            (-1, 1, "↖ NW (315°)"),
-            (-1, 10, "↑ N (354°)"),
+            (0, 1, "&uarr; N (0°)"),
+            (1, 1, "&nearr; NE (45°)"),
+            (1, 0, "&rarr; E (90°)"),
+            (1, -1, "&searr; SE (135°)"),
+            (0, -1, "&darr; S (180°)"),
+            (-1, -1, "&swarr; SW (225°)"),
+            (-1, 0, "&larr; W (270°)"),
+            (-1, 1, "&nwarr; NW (315°)"),
+            (-1, 10, "&uarr; N (354°)"),
         ):
             with self.subTest(x=x, y=y):
                 self.assertEqual(
@@ -144,8 +145,9 @@ class KorokTests(unittest.TestCase):
 
     def test_directions_to_puzzle_start_from_saved_position(self) -> None:
         self.page("/koroks?x=0018&y=-1264&z=1409")
-        first = self.page("/koroks").get_element_by_id("GSI04")
-        self.assertIn("↗ NE (45°) · 10 m above", first.text_content())
+        source = self.client.get("/koroks").get_data(as_text=True)
+        self.assertIn("&nearr; NE (45°) · 10 m above", source)
+        self.assertIn("\u2197 NE (45°) · 10 m above", html.unescape(source))
 
     def test_mark_refreshes_coordinates_and_ranks_from_the_goal(self) -> None:
         page = self.page("/koroks?x=3350&y=3668&z=0222")
@@ -166,7 +168,7 @@ class KorokTests(unittest.TestCase):
         self.assertEqual(ids[0], "EC01")
         first = updated.xpath(".//ol/li")[0].text_content()
         self.assertIn("116 m", first)
-        self.assertIn("→ E (72°) · 10 m below", first)
+        self.assertIn("\u2192 E (72°) · 10 m below", first)
 
         # A single-location puzzle moves the next search to its marker too.
         next_url = updated.xpath(".//ol/li[1]//form/@action")[0]
