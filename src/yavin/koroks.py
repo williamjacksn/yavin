@@ -14,6 +14,7 @@ from yavin import components
 
 type Point = tuple[int, int, int]
 LIMIT = 10
+COMPASS = ("↑ N", "↗ NE", "→ E", "↘ SE", "↓ S", "↙ SW", "← W", "↖ NW")
 
 
 @dataclass(frozen=True)
@@ -89,6 +90,21 @@ def coordinates(point: Point) -> str:
     return ", ".join(map(coordinate, point))
 
 
+def directions(origin: Point, target: Point) -> str:
+    east = target[0] - origin[0]
+    north = target[1] - origin[1]
+    height = target[2] - origin[2]
+    vertical = "above" if height > 0 else "below"
+    if east == north == 0:
+        return f"{abs(height):,} m directly {vertical}" if height else "You're here"
+
+    # Compass bearings run clockwise from north, independent of elevation.
+    bearing = round(math.degrees(math.atan2(east, north))) % 360
+    heading = COMPASS[round(bearing / 45) % 8]
+    elevation = f"{abs(height):,} m {vertical}" if height else "Same height"
+    return f"{heading} ({bearing}°) · {elevation}"
+
+
 def search_form(values: dict[str, str], error: bool) -> h.Element:
     return h.form(
         ".bg-body-tertiary.border.rounded-3.p-3.mb-4",
@@ -152,7 +168,7 @@ def marker_url(k: Korok) -> str:
     return flask.url_for("koroks", x=x, y=y, z=z)
 
 
-def result(k: Korok, distance: float, *, show_found: bool) -> h.Element:
+def result(k: Korok, distance: float, origin: Point, *, show_found: bool) -> h.Element:
     action = "undo" if show_found else "found"
     url = flask.url_for(
         "korok_update",
@@ -184,6 +200,7 @@ def result(k: Korok, distance: float, *, show_found: bool) -> h.Element:
                         aria_label=f"Map for {k.id}",
                     )["Map ", h.i(".bi-box-arrow-up-right")],
                 ],
+                h.div(".small.fw-medium")[directions(origin, k.start)],
                 h.div(".font-monospace")[coordinates(k.start)],
                 h.div(".small.text-body-secondary")[
                     "Goal ", h.span(".font-monospace")[coordinates(k.marker)]
@@ -244,7 +261,10 @@ def results(origin: Point, found: set[str]) -> h.Element:
             else None,
         ],
         h.ol(".list-group.list-group-flush.border-top")[
-            [result(k, distance, show_found=show_found) for distance, k in nearby]
+            [
+                result(k, distance, origin, show_found=show_found)
+                for distance, k in nearby
+            ]
         ]
         if nearby
         else h.p(".py-4.text-body-secondary")[

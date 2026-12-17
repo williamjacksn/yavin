@@ -23,6 +23,33 @@ SKY = "/koroks?x=0019&y=-1263&z=1419"
 SKY_GOAL = "/koroks?x=-0091&y=-1241&z=1407"
 
 
+class DirectionTests(unittest.TestCase):
+    def test_compass_bearings_clockwise_from_north(self) -> None:
+        for x, y, heading in (
+            (0, 1, "↑ N (0°)"),
+            (1, 1, "↗ NE (45°)"),
+            (1, 0, "→ E (90°)"),
+            (1, -1, "↘ SE (135°)"),
+            (0, -1, "↓ S (180°)"),
+            (-1, -1, "↙ SW (225°)"),
+            (-1, 0, "← W (270°)"),
+            (-1, 1, "↖ NW (315°)"),
+            (-1, 10, "↑ N (354°)"),
+        ):
+            with self.subTest(x=x, y=y):
+                self.assertEqual(
+                    koroks.directions((0, 0, 0), (x, y, 0)), f"{heading} · Same height"
+                )
+
+    def test_no_horizontal_direction(self) -> None:
+        origin = (12, -40, -5)
+        self.assertEqual(koroks.directions(origin, origin), "You're here")
+        self.assertEqual(koroks.directions(origin, (12, -40, 3)), "8 m directly above")
+        self.assertEqual(
+            koroks.directions(origin, (12, -40, -20)), "15 m directly below"
+        )
+
+
 class KorokTests(unittest.TestCase):
     def setUp(self) -> None:
         directory = self.enterContext(tempfile.TemporaryDirectory())
@@ -104,6 +131,7 @@ class KorokTests(unittest.TestCase):
         self.assertEqual(ids[0], "GSI04")
         first = page.get_element_by_id("GSI04")
         self.assertIn("0 m", first.text_content())
+        self.assertIn("You're here", first.text_content())
         self.assertIn("0019, -1263, 1419", first.text_content())
         self.assertIn("-0091, -1241, 1407", first.text_content())
         self.assertIn("2 seeds", first.text_content())
@@ -113,6 +141,11 @@ class KorokTests(unittest.TestCase):
         surface = self.page("/koroks?x=0019&y=-1263&z=0000")
         self.assertEqual(surface.xpath("//ol/li[1]/@id"), ["HF43"])
         self.assertNotIn("GSI04", surface.xpath("//ol/li/@id"))
+
+    def test_directions_to_puzzle_start_from_saved_position(self) -> None:
+        self.page("/koroks?x=0018&y=-1264&z=1409")
+        first = self.page("/koroks").get_element_by_id("GSI04")
+        self.assertIn("↗ NE (45°) · 10 m above", first.text_content())
 
     def test_mark_refreshes_coordinates_and_ranks_from_the_goal(self) -> None:
         page = self.page("/koroks?x=3350&y=3668&z=0222")
@@ -131,7 +164,9 @@ class KorokTests(unittest.TestCase):
         ids = updated.xpath(".//ol/li/@id")
         self.assertNotIn("EC03", ids)
         self.assertEqual(ids[0], "EC01")
-        self.assertIn("116 m", updated.xpath(".//ol/li")[0].text_content())
+        first = updated.xpath(".//ol/li")[0].text_content()
+        self.assertIn("116 m", first)
+        self.assertIn("→ E (72°) · 10 m below", first)
 
         # A single-location puzzle moves the next search to its marker too.
         next_url = updated.xpath(".//ol/li[1]//form/@action")[0]
